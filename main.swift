@@ -481,7 +481,7 @@ if args.count >= 2 && args[1] == "--check" {
     app.setActivationPolicy(.accessory)
     let island = Island()
     let steps: [(Double, IslandStyle, String, String)] = [
-        (0.3, .active, "Защита активна", "VS Code · 203.0.113.7"),
+        (0.3, .active, "Защита активна", "VS Code · VPN в порядке"),
         (4.5, .paused, "VS Code на паузе", "VPN-туннель не активен"),
         (8.7, .closed, "Защита снята", "VS Code закрыт"),
     ]

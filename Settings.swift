@@ -126,7 +126,7 @@ struct SettingsView: View {
                 }
             }
             HStack {
-                TextField("Например, 203.0.113.7", text: $newIP)
+                TextField("IP вашего VPN-сервера", text: $newIP)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { m.addIP(newIP); newIP = "" }
                 Button("Добавить") { m.addIP(newIP); newIP = "" }
