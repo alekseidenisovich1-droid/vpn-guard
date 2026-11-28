@@ -1,6 +1,6 @@
 // Окно «как Dynamic Island»: выезжает из выреза (чёлки) экрана и прячется обратно.
 // Анимация — пружина в духе Dynamic Island (форма чёлки растягивается из выреза)
-// плюс собственная анимация щита: сборка при появлении, рассыпание в радужную пыльцу при закрытии приложения. Окно не перехватывает клики и не берёт фокус.
+// плюс собственная анимация щита: сборка при появлении, раскол при закрытии защищённого приложения. Окно не перехватывает клики и не берёт фокус.
 
 import Cocoa
 import SwiftUI
@@ -102,12 +102,12 @@ struct GlyphShape: Shape {
     }
 }
 
-/// Анимированный щит: «собирается» при появлении. Для `.closed` — рассыпается в пыльцу (`ShieldDissolve`).
+/// Анимированный щит: «собирается» при появлении. Для `.closed` — раскалывается (`ShieldBreak`).
 struct ShieldMark: View {
     let style: IslandStyle
 
     var body: some View {
-        if style == .closed { ShieldDissolve() } else { ShieldAssemble(style: style) }
+        if style == .closed { ShieldBreak() } else { ShieldAssemble(style: style) }
     }
 }
 
@@ -203,122 +203,116 @@ struct ShieldAssemble: View {
     }
 }
 
-// MARK: - Рассыпание в радужную пыльцу
+// MARK: - Раскол щита (защищённое приложение закрыто)
 
-/// Одна пылинка: где родилась, куда летит, какого цвета.
-struct Pollen {
-    let p: CGPoint        // точка рождения относительно центра щита
-    let v: CGVector       // начальная скорость, pt/с
-    let hue: Double
-    let r: CGFloat
-    let birth: Double     // момент рождения, с от начала анимации
-    let life: Double
-    let phase: Double
+/// Зигзаг трещины и половинки щита по обе стороны от неё.
+private let crack: [(CGFloat, CGFloat)] = [(0.60, -0.05), (0.48, 0.28), (0.60, 0.48), (0.43, 0.70), (0.52, 1.05)]
+
+struct CrackShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: pt(r, crack[0].0, crack[0].1))
+        for c in crack.dropFirst() { p.addLine(to: pt(r, c.0, c.1)) }
+        return p
+    }
 }
 
-/// Щит переливается радужным, затем фронт проходит сверху вниз и щит
-/// распадается на светящиеся частицы, которые всплывают и закручиваются, как пыльца.
-struct ShieldDissolve: View {
-    static let size = CGSize(width: 30, height: 34)
-    static let erase = 0.25       // начало стирания галочки
-    static let start = 0.75       // начало рассыпания
-    static let sweep = 0.55       // за сколько фронт проходит щит сверху вниз
-
-    @State private var t0 = Date()
-    @State private var dust = ShieldDissolve.make()
-
-    static func make() -> [Pollen] {
-        let r = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-        let path = ShieldShape().path(in: r)
-        var out: [Pollen] = []
-        while out.count < 190 {
-            let p = CGPoint(x: .random(in: r.minX...r.maxX), y: .random(in: r.minY...r.maxY))
-            guard path.contains(p) else { continue }
-            let ny = Double((p.y - r.minY) / r.height)               // 0 — верх, 1 — острие
-            let ang = atan2(Double(p.y), Double(p.x)) + .random(in: -0.6...0.6)
-            let speed = Double.random(in: 8...30)
-            out.append(Pollen(
-                p: p,
-                v: CGVector(dx: cos(ang) * speed, dy: sin(ang) * speed * 0.5 - .random(in: 6...20)),
-                hue: (0.52 + Double(p.x / size.width) * 0.55 + ny * 0.3 + .random(in: -0.04...0.04)).truncatingRemainder(dividingBy: 1),
-                r: .random(in: 0.6...1.7),
-                birth: start + ny * sweep + .random(in: 0...0.1),
-                life: .random(in: 0.8...1.35),
-                phase: .random(in: 0...(2 * .pi))))
-        }
-        return out
+struct HalfMask: Shape {
+    let left: Bool
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let edge: CGFloat = left ? -0.2 : 1.2
+        p.move(to: pt(r, edge, -0.05))
+        for c in crack { p.addLine(to: pt(r, c.0, c.1)) }
+        p.addLine(to: pt(r, edge, 1.05))
+        p.closeSubpath()
+        return p
     }
+}
+
+/// Галочка стирается → трещина → щит сереет, половинки разваливаются и гаснут, искры разлетаются.
+struct ShieldBreak: View {
+    @State private var glyph: CGFloat = 1
+    @State private var scale: CGFloat = 0.85
+    @State private var crackLen: CGFloat = 0
+    @State private var split: CGFloat = 0
+    @State private var gray = false
+    @State private var scatter = false
+    @State private var sparkO: Double = 0
+
+    private let size = CGSize(width: 30, height: 34)
+    private let colors = IslandStyle.closed.colors
 
     var body: some View {
-        TimelineView(.animation) { tl in
-            let t = tl.date.timeIntervalSince(t0)
-            ZStack {
-                shield(t)
-                Canvas { gc, sz in draw(&gc, sz, t) }
-                    .frame(width: 170, height: 120)
-                    .allowsHitTesting(false)
-            }
+        let grad = LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        ZStack {
+            sparks
+            broken(grad)
         }
+        .scaleEffect(scale)
         .frame(width: 50, height: 50)
+        .onAppear(perform: breakApart)
     }
 
-    private static func smooth(_ x: Double) -> Double { let c = min(max(x, 0), 1); return c * c * (3 - 2 * c) }
+    private var sparks: some View {
+        let d: CGFloat = scatter ? 30 : 4
+        return ForEach(0..<8, id: \.self) { (i: Int) in
+            let a = Double(i) / 8 * 2 * Double.pi + 0.3
+            let dot: CGFloat = i % 2 == 0 ? 3.5 : 2.5
+            Circle().fill(colors[i % 2])
+                .frame(width: dot, height: dot)
+                .offset(x: CGFloat(cos(a)) * d, y: CGFloat(sin(a)) * d)
+                .opacity(sparkO)
+        }
+    }
 
-    /// Сам щит: галочка стирается, поверхность становится радужной, фронт растворения идёт сверху вниз.
-    private func shield(_ t: Double) -> some View {
-        let s = Self.self
-        let grad = LinearGradient(colors: IslandStyle.active.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-        let iris = s.smooth((t - 0.45) / 0.3)
-        let f = (t - s.start) / s.sweep
-        let a = min(max(f * 1.15 - 0.15, 0), 1), b = min(max(f * 1.15, 0), 1)
-        let pop = 1 + 0.07 * s.smooth((t - 0.55) / 0.2) - 0.07 * s.smooth((t - 0.75) / 0.3)
+    private func broken(_ grad: LinearGradient) -> some View {
+        let k = split
         return ZStack {
+            // цельный щит под половинками, пока не раскололся — без шва по линии трещины
+            face(grad)
+                .opacity(k > 0 ? 0 : 1)
+            face(grad)
+                .mask(HalfMask(left: true).frame(width: size.width, height: size.height))
+                .rotationEffect(.degrees(-16 * Double(k)), anchor: .bottom)
+                .offset(x: -8 * k, y: 7 * k)
+            face(grad)
+                .mask(HalfMask(left: false).frame(width: size.width, height: size.height))
+                .rotationEffect(.degrees(14 * Double(k)), anchor: .bottom)
+                .offset(x: 8 * k, y: 4 * k)
+            CrackShape().trim(from: 0, to: crackLen)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                .frame(width: size.width, height: size.height)
+                .opacity(Double(1 - k))
+                .shadow(color: .white, radius: 3)
+        }
+        .opacity(Double(1 - 0.9 * k))
+        .saturation(gray ? 0 : 1)
+    }
+
+    private func face(_ grad: LinearGradient) -> some View {
+        ZStack {
             ShieldShape().fill(grad)
-            ShieldShape().fill(AngularGradient(colors: [.pink, .orange, .yellow, .mint, .cyan, .blue, .purple, .pink],
-                                               center: .center, angle: .degrees(t * 160)))
-                .opacity(iris * 0.7)
-            GlyphShape(style: .closed).trim(from: 0, to: 1 - s.smooth((t - s.erase) / 0.3))
+            GlyphShape(style: .closed).trim(from: 0, to: glyph)
                 .stroke(Color.black.opacity(0.85), style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
         }
-        .frame(width: s.size.width, height: s.size.height)
-        .mask(LinearGradient(stops: [.init(color: .clear, location: a), .init(color: .black, location: b)],
-                             startPoint: .top, endPoint: .bottom))
-        .shadow(color: .white.opacity(0.35 * iris), radius: 6)
-        .scaleEffect(pop)
+        .frame(width: size.width, height: size.height)
     }
 
-    private func draw(_ gc: inout GraphicsContext, _ sz: CGSize, _ t: Double) {
-        let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
-        var live: [(CGPoint, CGFloat, Double, Double)] = []   // позиция, радиус, прозрачность, оттенок
-        for d in dust {
-            let age = t - d.birth
-            guard age >= 0, age < d.life else { continue }
-            let k = age / d.life
-            let drag = 1 - 0.4 * k
-            // дрейф вверх + лёгкое закручивание, как у пыльцы в воздухе
-            let x = d.p.x + d.v.dx * age * drag + sin(age * 4 + d.phase) * 3.5 * k
-            let y = d.p.y + d.v.dy * age * drag - 9 * age * age + cos(age * 3 + d.phase) * 1.5 * k
-            let flash = 1 + 1.2 * max(0, 1 - age / 0.12)              // вспышка при рождении
-            let twinkle = 0.7 + 0.3 * sin(age * 16 + d.phase)
-            let alpha = min(1, age / 0.06) * pow(1 - k, 1.4) * twinkle
-            live.append((CGPoint(x: c.x + x, y: c.y + y), d.r * flash, alpha, (d.hue + age * 0.25).truncatingRemainder(dividingBy: 1)))
-        }
-        guard !live.isEmpty else { return }
-        gc.blendMode = .plusLighter
-        // мягкий ореол
-        gc.drawLayer { l in
-            l.addFilter(.blur(radius: 3))
-            for (p, r, a, h) in live {
-                let rr = r * 3
-                l.fill(Path(ellipseIn: CGRect(x: p.x - rr, y: p.y - rr, width: rr * 2, height: rr * 2)),
-                       with: .color(Color(hue: h, saturation: 0.9, brightness: 1).opacity(a * 0.55)))
-            }
-        }
-        // яркие ядра
-        for (p, r, a, h) in live {
-            gc.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
-                    with: .color(Color(hue: h, saturation: 0.35, brightness: 1).opacity(a)))
-        }
+    private func at(_ t: Double, _ a: Animation, _ body: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + t) { withAnimation(a, body) }
+    }
+
+    private func breakApart() {
+        at(0.10, .spring(response: 0.35, dampingFraction: 0.6)) { scale = 1 }
+        at(0.45, .easeIn(duration: 0.28)) { glyph = 0 }
+        at(0.70, .easeOut(duration: 0.22)) { crackLen = 1 }
+        at(0.78, .linear(duration: 0.06)) { scale = 1.06 }   // короткая «дрожь» перед расколом
+        at(0.86, .spring(response: 0.2, dampingFraction: 0.4)) { scale = 1 }
+        at(0.70, .easeInOut(duration: 0.5)) { gray = true }
+        at(0.98, .easeIn(duration: 0.6)) { split = 1 }
+        at(0.97, .linear(duration: 0)) { sparkO = 0.9 }
+        at(0.98, .easeOut(duration: 0.55)) { scatter = true; sparkO = 0 }
     }
 }
 

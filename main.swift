@@ -351,7 +351,7 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
             refreshRunning()
             pendingAnnounce.removeAll { $0 == id }
             if running.isEmpty { frozen = false }
-            island.show(.closed, "Защита снята", "\(name(id)) закрыт", for: 2.8)
+            island.show(.closed, "Защита снята", "\(name(id)) закрыт", for: 2.4)
             refresh()
         }
     }
@@ -485,7 +485,7 @@ if args.count >= 2 && args[1] == "--check" {
         (4.5, .paused, "VS Code на паузе", "VPN-туннель не активен"),
         (8.7, .closed, "Защита снята", "VS Code закрыт"),
     ]
-    for (t, st, a, b) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { island.show(st, a, b, for: st == .closed ? 2.8 : 3.2) } }
+    for (t, st, a, b) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { island.show(st, a, b, for: st == .closed ? 2.4 : 3.2) } }
     DispatchQueue.main.asyncAfter(deadline: .now() + 13) { exit(0) }
     app.run()
 } else {
