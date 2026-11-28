@@ -1,0 +1,5 @@
+build/
+AppIcon.icns
+*.vsix
+vscode-launcher/
+.DS_Store
