@@ -339,10 +339,11 @@ struct IslandView: View {
                         Text(m.title)
                             .font(.system(size: 16, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                         Text(m.subtitle)
                             .font(.system(size: 12, weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
                     Circle().fill(grad).frame(width: 9, height: 9)

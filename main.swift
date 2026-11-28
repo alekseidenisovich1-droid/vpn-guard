@@ -141,7 +141,7 @@ struct ProtectedApp: Codable, Hashable, Identifiable {
 }
 
 final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
-    let d = UserDefaults.standard
+    var d = UserDefaults.standard
     let island = Island()
 
     @Published var apps: [ProtectedApp] = [] { didSet { saveApps() } }
@@ -195,7 +195,7 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
     func name(_ id: String) -> String { apps.first { $0.bundleID == id }?.name ?? id }
     func names(_ ids: [String]) -> String {
         let n = ids.map(name)
-        return n.count <= 2 ? n.joined(separator: ", ") : "\(n[0]) и ещё \(n.count - 1)"
+        return n.count == 1 ? n[0] : "\(n[0]) и ещё \(n.count - 1)"
     }
 
     /// Добавление через стандартное окно выбора файла.
@@ -262,6 +262,22 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
         bypassUntil = .distantPast
         apply()
         if on { checkNow() }
+    }
+
+    /// Режим для скриншотов (`--showcase`): примерные данные в отдельном хранилище, без проверок сети и пауз.
+    func showcase() {
+        let suite = "vpnguard.showcase"
+        d = UserDefaults(suiteName: suite)!
+        let pick = [("com.microsoft.VSCode", "Visual Studio Code"), ("ru.keepcoder.Telegram", "Telegram"),
+                    ("com.google.Chrome", "Google Chrome"), ("com.apple.Safari", "Safari")]
+        apps = pick.compactMap { id, name in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { ProtectedApp(bundleID: id, name: name, path: $0.path) }
+        }
+        allowed = ["203.0.113.7"]
+        verdict = Verdict(ok: true, text: "VPN в порядке · 203.0.113.7", ip: "203.0.113.7", tunnel: true)
+        running = Set(apps.prefix(2).map(\.bundleID))
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        settings.show()
     }
 
     // MARK: Жизненный цикл
@@ -475,15 +491,22 @@ if args.count >= 2 && args[1] == "--check" {
         print("route=\(routeInterface()) ok=\(v.ok) \(v.text)"); exit(v.ok ? 0 : 1)
     }
     RunLoop.main.run()
+} else if args.count >= 2 && args[1] == "--showcase" {
+    // Окно с примерными данными — для скриншотов. Ничего не ставит на паузу и не ходит в сеть.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let g = Guard()
+    g.showcase()
+    app.run()
 } else if args.count >= 2 && args[1] == "--demo" {
     // Показ всех состояний окна в чёлке, без пауз процессов.
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let island = Island()
     let steps: [(Double, IslandStyle, String, String)] = [
-        (0.3, .active, "Защита активна", "VS Code · VPN в порядке"),
-        (4.5, .paused, "VS Code на паузе", "VPN-туннель не активен"),
-        (8.7, .closed, "Защита снята", "VS Code закрыт"),
+        (0.3, .active, "Защита активна", "Visual Studio Code и ещё 1 · VPN в порядке"),
+        (4.5, .paused, "Google Chrome на паузе", "VPN-туннель не активен"),
+        (8.7, .closed, "Защита снята", "Telegram закрыт"),
     ]
     for (t, st, a, b) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { island.show(st, a, b, for: st == .closed ? 2.4 : 3.2) } }
     DispatchQueue.main.asyncAfter(deadline: .now() + 13) { exit(0) }
