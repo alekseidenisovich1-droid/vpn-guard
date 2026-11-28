@@ -1,4 +1,4 @@
-# KSGuard — VPN Guard для macOS
+# VPN Guard для macOS
 
 Бесплатный kill switch для отдельных приложений на Mac. Выберите до 10 приложений, которые должны работать только через VPN. Если VPN пропадёт, они **встанут на паузу**: окна замрут, а сами приложения, их помощники и запущенные из них программы ничего не отправят в сеть. Когда VPN вернётся, работа продолжится с того же места, ничего не теряется.
 
@@ -32,8 +32,8 @@
 Нужны macOS 15+ и Command Line Tools (`xcode-select --install`).
 
 ```sh
-git clone https://github.com/alekseidenisovich1-droid/KSGuard.git
-cd KSGuard
+git clone https://github.com/alekseidenisovich1-droid/vpn-guard.git
+cd vpn-guard
 ./build.sh
 open "build/VPN Guard.app"
 ```
@@ -56,6 +56,6 @@ open "build/VPN Guard.app"
 
 ## English
 
-**KSGuard (VPN Guard)** is a free per-app VPN kill switch for macOS. Pick up to 10 apps. When the VPN tunnel drops, or your external IP is not on your allow-list, those apps and all their child processes are paused with `SIGSTOP`. When the VPN comes back, they resume with `SIGCONT`. It never touches your network settings, DNS, routes or firewall, and needs no admin rights. The status appears as a Dynamic Island-style animation from the notch.
+**VPN Guard** is a free per-app VPN kill switch for macOS. Pick up to 10 apps. When the VPN tunnel drops, or your external IP is not on your allow-list, those apps and all their child processes are paused with `SIGSTOP`. When the VPN comes back, they resume with `SIGCONT`. It never touches your network settings, DNS, routes or firewall, and needs no admin rights. The status appears as a Dynamic Island-style animation from the notch.
 
 Build: `./build.sh` (macOS 15+, Command Line Tools). License: MIT.
