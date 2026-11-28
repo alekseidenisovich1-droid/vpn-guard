@@ -124,11 +124,24 @@ func runningPIDs(_ bundleIDs: [String]) -> [pid_t] {
     bundleIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).map { $0.processIdentifier } }
 }
 
+/// Все PID, которые мы ставили на паузу. Если приложение закрылось, его помощники уходят к launchd
+/// и выпадают из дерева — по этому списку они всё равно получат SIGCONT. SIGCONT безвреден для
+/// процесса, который не на паузе, так что переиспользованный PID ничего не сломает.
+var pausedPIDs = Set<pid_t>()
+
 func signalTree(_ roots: [pid_t], _ sig: Int32) -> Int {
     let me = getpid()
     let pids = processTree(roots: roots).filter { $0 != me }
     for p in pids { kill(p, sig) }
+    if sig == SIGSTOP { pausedPIDs.formUnion(pids) }
     return pids.count
+}
+
+/// Снять паузу со всего: с текущего дерева и со всех процессов, которые мы когда-либо остановили.
+func resumeAll(_ roots: [pid_t]) {
+    _ = signalTree(roots, SIGCONT)
+    for p in pausedPIDs { kill(p, SIGCONT) }
+    pausedPIDs.removeAll()
 }
 
 // MARK: - Состояние и логика
@@ -156,6 +169,8 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
     /// Пока нет свежего результата проверки — не ставим на паузу (кроме явной пропажи туннеля).
     var haveVerdict = false
     var checking = false
+    /// Растёт при сне и пробуждении: результат проверки, начатой до этого, считается устаревшим.
+    var checkGen = 0
     var pendingAnnounce: [String] = []
     var settingsVisible = false
 
@@ -313,6 +328,8 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(self, selector: #selector(appLaunched(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         nc.addObserver(self, selector: #selector(appTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        nc.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        nc.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
 
         refreshRunning()
         pendingAnnounce = Array(running)
@@ -366,9 +383,37 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
             guard runningPIDs([id]).isEmpty else { return }
             refreshRunning()
             pendingAnnounce.removeAll { $0 == id }
-            if running.isEmpty { frozen = false }
+            // Закрыли приложение, пока оно было на паузе: его осиротевшие помощники тоже отпускаем.
+            if running.isEmpty { resumeAll([]); frozen = false }
             island.show(.closed, "Защита снята", "\(name(id)) закрыт", for: 2.4)
             refresh()
+        }
+    }
+
+    /// Перед сном ставим приложения на паузу заранее: после пробуждения Wi‑Fi может появиться
+    /// раньше VPN, и без этого приложения успели бы отправить запросы мимо туннеля.
+    @objc func willSleep() {
+        checkGen += 1
+        checking = false
+        verdict = Verdict(ok: false, text: "Mac засыпает — проверю VPN после пробуждения", ip: "")
+        haveVerdict = true
+        apply()
+    }
+
+    /// После пробуждения пауза держится, пока новая полная проверка (туннель + IP) не пройдёт.
+    @objc func didWake() {
+        checkGen += 1
+        checking = false
+        verdict = Verdict(ok: false, text: "Проверяю VPN после пробуждения…", ip: "")
+        haveVerdict = true
+        apply()
+        checkNow()
+        // Сеть и VPN поднимаются не сразу — несколько быстрых повторов, не ждём 8-секундного таймера.
+        for delay in [2.0, 4.0, 6.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.verdict.ok else { return }
+                self.checkNow()
+            }
         }
     }
 
@@ -398,8 +443,9 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
     @objc func checkNow() {
         guard active, !checking else { return }
         checking = true
+        let gen = checkGen
         checkVPN(allowed: Set(allowed)) { [weak self] v in
-            guard let self else { return }
+            guard let self, gen == self.checkGen else { return }
             self.checking = false
             self.verdict = v
             self.haveVerdict = true
@@ -419,7 +465,7 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
                 if pendingAnnounce.isEmpty { island.show(.paused, "\(names(ids)) на паузе", verdict.text, for: 4) }
             }
         } else if frozen {
-            _ = signalTree(roots, SIGCONT)
+            resumeAll(roots)
             frozen = false
             if !roots.isEmpty {
                 if !enabled { island.show(.off, "Защита отключена", "\(names(ids)) работает без проверки VPN") }
@@ -475,11 +521,11 @@ final class Guard: NSObject, ObservableObject, NSApplicationDelegate {
     }
 
     @objc func quit() {
-        _ = signalTree(runningPIDs(bundleIDs), SIGCONT)
+        resumeAll(runningPIDs(bundleIDs))
         NSApp.terminate(nil)
     }
 
-    func applicationWillTerminate(_ n: Notification) { _ = signalTree(runningPIDs(bundleIDs), SIGCONT) }
+    func applicationWillTerminate(_ n: Notification) { resumeAll(runningPIDs(bundleIDs)) }
 }
 
 // MARK: - Точка входа
